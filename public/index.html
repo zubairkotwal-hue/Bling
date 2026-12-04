@@ -2185,9 +2185,14 @@ const SALE_CODE = 'HOLIDAYSALE';
 const SALE_LABEL = 'Holiday sale';
 const SALE_EXCLUDED = ['Wellness'];               // enhancers are not part of it
 const BACK_SEEN_MAX = 6;
-// A dated promise. Shown until the cut-off passes, then it disappears by itself.
-const ORDER_BY = { until: Date.parse('2026-12-07T23:59:59+02:00'), text: 'Order by 7 December to have it by 21 December.' };
-function orderByNote(){ return Date.now() <= ORDER_BY.until ? ORDER_BY.text : ''; }
+// The delivery promise: two weeks from the day they are looking at it.
+const DELIVERY_DAYS = 14;
+function orderByNote(){
+  const d = new Date(Date.now() + DELIVERY_DAYS * 24 * 60 * 60 * 1000);
+  const day = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][d.getDay()];
+  const month = ['January','February','March','April','May','June','July','August','September','October','November','December'][d.getMonth()];
+  return 'Order today and receive your order by ' + day + ' ' + d.getDate() + ' ' + month + '.';
+}
 
 function backState(){
   try { const v = JSON.parse(stored('bh_back') || '{}'); return v && typeof v === 'object' ? v : {}; }
