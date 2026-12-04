@@ -659,7 +659,8 @@
   .bh-prompt-foot button:first-child{ color:#3d1e3a; }
   body.bh-menu-open .bh-prompt, body.bh-filters-open .bh-prompt, body.kb-open .bh-prompt{ display:none; }
   .bh-back{ z-index:91; padding-top:20px; }
-  .bh-back-offer{ margin:12px 0 0; padding:10px 12px; border:1.5px dashed #c9a15a; border-radius:10px; font-size:.86rem; font-weight:600; color:#3d1e3a; }
+  .bh-back-offer{ margin:12px 0 0; padding:12px 14px; border-radius:10px; background:#3d1e3a; font-size:.98rem; line-height:1.4; font-weight:500; color:#fbf1ef; }
+  .bh-back-offer b{ color:#e4c989; font-weight:700; }
   .bh-back-items{ display:flex; flex-direction:column; gap:8px; margin:12px 0 0; }
   .bh-back-item{ display:flex; gap:10px; align-items:center; width:100%; min-height:56px; padding:6px 10px 6px 6px; border:none; border-radius:10px;
     background:#fbf1ef; text-align:left; font-family:inherit; cursor:pointer; color:#241521; }
@@ -7857,6 +7858,16 @@ function promptElement(){
 }
 
 // ---- The welcome-back prompt ----
+// The offer in the reminder, worded for what this person has so far.
+function backOfferLine(kind){
+  if (kind === 'basket'){
+    const pieces = saleUnits().length, saving = saleAmount();
+    if (pieces === 1) return 'Add a 2nd piece and get <b>10% off</b> it. Add a 3rd and get <b>20% off</b> that one too.';
+    if (pieces === 2) return `You are already saving <b>R${saving}</b>. Add a 3rd piece and get <b>20% off</b> it.`;
+    if (saving) return `You are saving <b>R${saving}</b> in the holiday sale.`;
+  }
+  return 'Buy any 2 pieces and get <b>10% off</b> the second. Make it 3 and get <b>20% off</b> the third.';
+}
 function backPromptHtml(kind){
   const row = (name, sub, img, click) => `
     <button class="bh-back-item" onclick="${click}">
@@ -7867,21 +7878,21 @@ function backPromptHtml(kind){
   let title, lead, rows, go, goLabel;
   if (kind === 'basket'){
     title = 'You left something behind';
-    lead = 'Your basket is still here, and the holiday sale is on:';
+    lead = 'Your basket is still here, and there is a holiday sale waiting for it:';
     rows = cart.slice(0, 3).map(i => row(i.name, [variantOf(i), 'R' + i.price].filter(Boolean).join(' \u00b7 '),
       picture(products.find(p => p.id === i.productId)), "backGo('basket')")).join('');
     go = "backGo('basket')"; goLabel = 'Go to my basket \u2192';
   } else {
     const list = seenProducts();
     title = 'Still thinking about it?';
-    lead = 'It is still here, and the holiday sale is on:';
+    lead = 'It is still here, and the holiday sale makes it cheaper:';
     rows = list.map(p => row(p.name, 'R' + p.price, picture(p), "backGo('" + p.id + "')")).join('');
     go = "backGo('" + list[0].id + "')"; goLabel = 'Take another look \u2192';
   }
   return `
     <h2>${title}</h2>
     <p>${lead}</p>
-    <div class="bh-back-offer">${saleOfferText()}</div>
+    <div class="bh-back-offer">${backOfferLine(kind)}</div>
     <div class="bh-back-items">${rows}</div>
     ${orderByNote() ? `<p class="bh-back-by">${orderByNote()}</p>` : ''}
     <button class="bh-prompt-go" onclick="${go}">${goLabel}</button>
