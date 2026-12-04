@@ -2,6 +2,24 @@ const { getPool, json, isAdmin, newId } = require('./_utils');
 const { notify } = require('./_push');
 const { lookupCode, discountAmount } = require('./discounts');
 
+// 10% off one piece, 20% off a second, 30% off a third: dearest piece first,
+// vouchers left out. Must match backAmount() in index.html.
+const WELCOME_BACK = 'WELCOMEBACK';
+const WELCOME_BACK_RATES = [0.10, 0.20, 0.30];
+function welcomeBackAmount(items){
+  const prices = [];
+  (Array.isArray(items) ? items : []).forEach(i => {
+    if (!i || i.voucher) return;
+    const price = parseFloat(i.price);
+    if (!(price > 0)) return;
+    const qty = Math.min(99, Math.max(1, parseInt(i.qty, 10) || 1));
+    for (let n = 0; n < qty; n++) prices.push(price);
+  });
+  prices.sort((a, b) => b - a);
+  return prices.slice(0, WELCOME_BACK_RATES.length)
+    .reduce((sum, price, n) => sum + Math.round(price * WELCOME_BACK_RATES[n]), 0);
+}
+
 // The email column and the customers table arrive with a migration. Until it
 // has run, orders must keep working exactly as before, so both are checked
 // (and the answer cached for a minute) rather than assumed.
@@ -64,7 +82,12 @@ exports.handler = async (event, context) => {
       // total is, the code has to be real, active and still have uses left.
       let appliedCode = null;
       let appliedAmount = 0;
-      if (discountCode){
+      if (String(discountCode || '').trim().toUpperCase() === WELCOME_BACK){
+        // The welcome-back offer is not a code in the table. The amount is
+        // worked out here from the basket, never taken from the browser.
+        appliedAmount = welcomeBackAmount(basket);
+        appliedCode = appliedAmount ? WELCOME_BACK : null;
+      } else if (discountCode){
         const res = await lookupCode(pool, discountCode);
         if (res.ok){
           appliedCode = res.discount.code;
@@ -144,3 +167,5 @@ exports.handler = async (event, context) => {
     return json(500, { error: err.message });
   }
 };
+
+exports.welcomeBackAmount = welcomeBackAmount;

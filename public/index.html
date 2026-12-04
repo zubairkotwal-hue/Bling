@@ -658,6 +658,17 @@
     font-family:inherit; font-size:.8rem; font-weight:500; color:#6b5a67; }
   .bh-prompt-foot button:first-child{ color:#3d1e3a; }
   body.bh-menu-open .bh-prompt, body.bh-filters-open .bh-prompt, body.kb-open .bh-prompt{ display:none; }
+  .bh-back{ z-index:91; padding-top:20px; }
+  .bh-back-offer{ margin:12px 0 0; padding:10px 12px; border:1.5px dashed #c9a15a; border-radius:10px; font-size:.86rem; font-weight:600; color:#3d1e3a; }
+  .bh-back-items{ display:flex; flex-direction:column; gap:8px; margin:12px 0 0; }
+  .bh-back-item{ display:flex; gap:10px; align-items:center; width:100%; min-height:56px; padding:6px 10px 6px 6px; border:none; border-radius:10px;
+    background:#fbf1ef; text-align:left; font-family:inherit; cursor:pointer; color:#241521; }
+  .bh-back-item img, .bh-back-item .ph{ flex:none; width:44px; height:44px; border-radius:8px; object-fit:cover; background:#ead9dc; display:block; }
+  .bh-back-item span{ display:flex; flex-direction:column; min-width:0; }
+  .bh-back-item b{ font-weight:600; font-size:.86rem; line-height:1.25; }
+  .bh-back-item small{ font-size:.78rem; color:#6b5a67; }
+  .bh-back-by{ margin:12px 0 0 !important; font-weight:600; color:#3d1e3a !important; }
+  .bh-back-ends{ align-self:center; font-size:.78rem; color:#6b5a67; }
   @media (prefers-reduced-motion: reduce){ .bh-prompt{ transition:opacity .2s ease, visibility 0s linear .2s; transform:none; } }
 
   /* Admin: analytics. Charts follow one rule throughout: the marks carry the
@@ -2140,7 +2151,10 @@ let cart = (function(){
 })();
 
 function saveCart(){
-  try { localStorage.setItem('bh_cart', JSON.stringify(cart)); } catch (e) {}
+  try {
+    localStorage.setItem('bh_cart', JSON.stringify(cart));
+    localStorage.setItem('bh_cart_t', String(Date.now()));
+  } catch (e) {}
 }
 function cartCount(){ return cart.reduce((n, i) => n + i.qty, 0); }
 function cartSubtotal(){ return cart.reduce((n, i) => n + (parseFloat(i.price) || 0) * i.qty, 0); }
@@ -2154,7 +2168,84 @@ function shippingFor(method){
   if (threshold > 0 && cartSubtotal() >= threshold) return 0;
   return deliveryRate(method);
 }
-function cartTotal(method){ return Math.max(0, cartSubtotal() - (transient.discountAmount || 0)) + shippingFor(method || transient.deliveryMethod); }
+function cartTotal(method){ return Math.max(0, cartSubtotal() - cartDiscountInfo().amount) + shippingFor(method || transient.deliveryMethod); }
+
+// ---- Welcome back ----
+// Someone who left a basket behind, or only looked, gets an offer when they
+// return: 10% off one piece, 20% off a second, 30% off a third. Everything
+// lives on their own phone (the basket already did), so there is nobody to
+// identify and nothing new on the server except the order's discount line.
+const BACK_AWAY = 60 * 60 * 1000;                 // "came back" = at least an hour later
+const BACK_VALID = 48 * 60 * 60 * 1000;           // the offer then lasts two days
+const BACK_REST = 14 * 24 * 60 * 60 * 1000;       // and is not offered again for two weeks
+const BACK_RATES = [0.10, 0.20, 0.30];
+const BACK_CODE = 'WELCOMEBACK';
+const BACK_SEEN_MAX = 6;
+// A dated promise. Shown until the cut-off passes, then it disappears by itself.
+const ORDER_BY = { until: Date.parse('2026-12-07T23:59:59+02:00'), text: 'Order by 7 December to have it by 21 December.' };
+function orderByNote(){ return Date.now() <= ORDER_BY.until ? ORDER_BY.text : ''; }
+
+function backState(){
+  try { const v = JSON.parse(stored('bh_back') || '{}'); return v && typeof v === 'object' ? v : {}; }
+  catch (e) { return {}; }
+}
+function seenList(){
+  try { const v = JSON.parse(stored('bh_seen') || '[]'); return Array.isArray(v) ? v.filter(x => x && x.id) : []; }
+  catch (e) { return []; }
+}
+function noteSeen(id){
+  if (!id || nav.adminUnlocked || stored('bh_admin_device') === '1') return;
+  const list = seenList().filter(x => x.id !== id);
+  list.unshift({ id, t: Date.now() });
+  store('bh_seen', JSON.stringify(list.slice(0, BACK_SEEN_MAX)));
+}
+function seenProducts(){
+  return seenList().map(x => products.find(p => p.id === x.id))
+    .filter(p => p && p.product_type !== 'voucher').slice(0, 3);
+}
+// Run once, as the page loads and BEFORE anything is opened: was the last
+// thing they did here long enough ago to count as coming back?
+function backArrive(force){
+  const now = Date.now();
+  const st = backState();
+  if (st.until && now < st.until) return st;                       // an offer is already running
+  if (!force){
+    if (stored('bh_admin_device') === '1') return st;
+    const rested = Math.max(st.until || 0, st.used || 0);
+    if (rested && now < rested + BACK_REST) return st;             // had one recently
+  }
+  let cartAt = parseInt(stored('bh_cart_t'), 10) || 0;
+  if (cart.length && !cartAt){ store('bh_cart_t', now); cartAt = now; }   // a basket from before this existed
+  const seen = seenList();
+  const last = Math.max(cart.length ? cartAt : 0, seen.length ? (seen[0].t || 0) : 0);
+  if (!last || (!force && now - last < BACK_AWAY)) return st;
+  const next = { until: now + BACK_VALID, kind: cart.length ? 'basket' : 'seen', pop: true };
+  store('bh_back', JSON.stringify(next));
+  return next;
+}
+function backActive(){ const st = backState(); return !!(st.until && Date.now() < st.until); }
+function backUsed(){ if (backActive()) store('bh_back', JSON.stringify({ used: Date.now() })); }
+// One price per piece (a quantity of two is two pieces), dearest first, so the
+// biggest saving lands on the cheapest piece. Vouchers are money, not pieces.
+function backUnits(){
+  const out = [];
+  cart.forEach(i => { if (i.voucher) return; for (let n = 0; n < (i.qty || 1); n++) out.push(parseFloat(i.price) || 0); });
+  return out.sort((a, b) => b - a);
+}
+function backAmount(){
+  if (!backActive()) return 0;
+  return backUnits().slice(0, BACK_RATES.length).reduce((sum, price, n) => sum + Math.round(price * BACK_RATES[n]), 0);
+}
+function backOfferText(){ return '10% off one piece, 20% off a second, 30% off a third.'; }
+// What comes off this basket: a typed code or the welcome-back offer,
+// whichever is worth more. They do not add together.
+function cartDiscountInfo(){
+  const typed = transient.discountAmount || 0;
+  const back = backAmount();
+  if (back > typed) return { amount: back, code: BACK_CODE, label: 'Welcome back offer' };
+  if (typed) return { amount: typed, code: transient.discountCode || '', label: 'Discount (' + (transient.discountCode || '') + ')' };
+  return { amount: 0, code: '', label: '' };
+}
 
 // ---- Colour choice ----
 // A product's colours mean one of two things, and the list alone cannot say
@@ -3017,6 +3108,10 @@ function renderShop(){
         <div class="bh-cart-line bh-cart-total" style="margin-top:16px">
           <span>Subtotal</span><span>R${cartSubtotal().toFixed(0)}</span>
         </div>
+        ${backAmount() ? `
+        <div class="bh-cart-line" style="color:var(--ok)"><span>Welcome back offer</span><span>\u2212R${backAmount().toFixed(0)}</span></div>
+        <p style="font-size:.78rem;color:var(--grey);margin:4px 0 0">${backOfferText()}${backUnits().length < 3 ? ' Add another piece to save more.' : ''}</p>` : ''}
+        ${orderByNote() ? `<p style="font-size:.78rem;color:var(--plum);font-weight:600;margin:8px 0 0">${orderByNote()}</p>` : ''}
         <p style="font-size:.78rem;color:var(--grey);margin:6px 0 0">Delivery from R${cheapestDeliveryRate()} — to your door, a Pudo locker or a Courier Guy kiosk. Collection is free.</p>
         <button class="bh-btn" style="width:100%;margin-top:16px" onclick="startCheckout()">Checkout →</button>
       `}`;
@@ -3577,6 +3672,7 @@ function backToShop(){
 }
 
 function viewProduct(id){
+  noteSeen(id);
   transient.reviewSent = false;
   transient.reviewRating = 5;
   transient.viewingProductId = id;
@@ -3675,7 +3771,7 @@ function renderCheckoutSummary(){
   return `
     ${cart.map(i => `<div class="bh-cart-line"><span>${i.qty} \u00d7 ${escapeHtml(i.name)}${variantOf(i) ? ' (' + escapeHtml(variantOf(i)) + ')' : ''}${i.toOrder ? ' \u2014 ' + escapeHtml(setting('leadTimeLabel')) : ''}</span><span>R${((parseFloat(i.price)||0) * i.qty).toFixed(0)}</span></div>`).join('')}
     <div class="bh-cart-line"><span>Subtotal</span><span>R${cartSubtotal().toFixed(0)}</span></div>
-    ${transient.discountAmount ? `<div class="bh-cart-line" style="color:var(--ok)"><span>Discount (${escapeHtml(transient.discountCode)})</span><span>\u2212R${transient.discountAmount.toFixed(0)}</span></div>` : ''}
+    ${cartDiscountInfo().amount ? `<div class="bh-cart-line" style="color:var(--ok)"><span>${escapeHtml(cartDiscountInfo().label)}</span><span>\u2212R${cartDiscountInfo().amount.toFixed(0)}</span></div>` : ''}
     <div class="bh-cart-line"><span>${escapeHtml(deliveryMethodDef(method).label)}</span><span>${ship ? 'R' + ship.toFixed(0) : 'Free'}</span></div>
     <div class="bh-cart-line bh-cart-total"><span>Total</span><span>R${cartTotal(method).toFixed(0)}</span></div>`;
 }
@@ -3768,11 +3864,12 @@ async function submitOrder(){
         items: cart,
         leadTime: cart.some(i => i.toOrder) ? setting('leadTimeLabel') : '',
         subtotal: cartSubtotal().toFixed(0),
-        discountCode: transient.discountCode || '',
+        discountCode: cartDiscountInfo().code,
         shipping: shippingFor(deliveryMethod).toFixed(0),
         total: cartTotal(deliveryMethod).toFixed(0),
       }),
     });
+    if (cartDiscountInfo().code === BACK_CODE) backUsed();
     clearCart();
     trackEvent('order');
     transient.discountCode = ''; transient.discountAmount = 0; transient.discountNote = '';
@@ -7057,6 +7154,9 @@ async function boot(){
     transient.loadError = '';
   }
 
+  // Decided before a shared link is opened, so opening it does not count as
+  // "just looked at something".
+  const backOffer = backArrive(/[?&]back=1(&|$)/.test(location.search));
   openDeepLink();
   // Counting starts only now, once a shared link has been followed to the
   // screen it points at. Starting earlier would count a home page view for
@@ -7066,7 +7166,9 @@ async function boot(){
 
   // After the page is up and readable: offer the home-screen icon (or, once
   // that is done, notifications), and quietly keep an existing sign-up fresh.
-  schedulePrompt();
+  // One prompt at a time: the welcome-back one wins.
+  if (backOffer && backOffer.pop) setTimeout(() => { if (!showBackPrompt()) schedulePrompt(); }, 1200);
+  else schedulePrompt();
   refreshCustomerPush();
 }
 
@@ -7719,6 +7821,71 @@ function promptElement(){
     document.body.appendChild(el);
   }
   return el;
+}
+
+// ---- The welcome-back prompt ----
+function backPromptHtml(kind){
+  const row = (name, sub, img, click) => `
+    <button class="bh-back-item" onclick="${click}">
+      ${img ? `<img src="${img}" alt="">` : `<span class="ph"></span>`}
+      <span><b>${escapeHtml(name)}</b><small>${escapeHtml(sub)}</small></span>
+    </button>`;
+  const picture = p => (p && p.has_image ? productImageUrl(p, 'thumb') : '');
+  let title, lead, rows, go, goLabel;
+  if (kind === 'basket'){
+    title = 'You left something behind';
+    lead = 'Your basket is still here. Finish your order now and save:';
+    rows = cart.slice(0, 3).map(i => row(i.name, [variantOf(i), 'R' + i.price].filter(Boolean).join(' \u00b7 '),
+      picture(products.find(p => p.id === i.productId)), "backGo('basket')")).join('');
+    go = "backGo('basket')"; goLabel = 'Go to my basket \u2192';
+  } else {
+    const list = seenProducts();
+    title = 'Still thinking about it?';
+    lead = 'Add it to your basket and check out to save:';
+    rows = list.map(p => row(p.name, 'R' + p.price, picture(p), "backGo('" + p.id + "')")).join('');
+    go = "backGo('" + list[0].id + "')"; goLabel = 'Take another look \u2192';
+  }
+  const st = backState();
+  const end = st.until ? new Date(st.until) : null;
+  const ends = end ? ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][end.getDay()] + ' ' + end.getDate() + ' '
+    + ['January','February','March','April','May','June','July','August','September','October','November','December'][end.getMonth()] : '';
+  return `
+    <h2>${title}</h2>
+    <p>${lead}</p>
+    <div class="bh-back-offer">${backOfferText()}</div>
+    <div class="bh-back-items">${rows}</div>
+    ${orderByNote() ? `<p class="bh-back-by">${orderByNote()}</p>` : ''}
+    <button class="bh-prompt-go" onclick="${go}">${goLabel}</button>
+    <div class="bh-prompt-foot"><button onclick="hideBackPrompt()">Not now</button>${ends ? `<span class="bh-back-ends">Offer ends ${ends}</span>` : ''}</div>`;
+}
+function showBackPrompt(){
+  try {
+    const st = backState();
+    if (!backActive() || !st.pop) return false;
+    if (nav.view === 'admin' || nav.view === 'submit' || transient.checkingOut) return false;
+    const kind = cart.length ? 'basket' : (seenProducts().length ? 'seen' : '');
+    if (!kind) return false;
+    let el = document.getElementById('bhBack');
+    if (!el){
+      el = document.createElement('div');
+      el.id = 'bhBack'; el.className = 'bh-prompt bh-back';
+      el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Welcome back');
+      document.body.appendChild(el);
+    }
+    el.innerHTML = backPromptHtml(kind);
+    requestAnimationFrame(() => el.classList.add('show'));
+    // Shown once per offer; after that the basket carries the reminder.
+    store('bh_back', JSON.stringify(Object.assign({}, st, { pop: false })));
+    return true;
+  } catch (e) { return false; }
+}
+function hideBackPrompt(){
+  const el = document.getElementById('bhBack');
+  if (el) el.classList.remove('show');
+}
+function backGo(where){
+  hideBackPrompt();
+  if (where === 'basket') viewCart(); else viewProduct(where);
 }
 
 function showPrompt(step){
