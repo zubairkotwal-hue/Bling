@@ -2,22 +2,35 @@ const { getPool, json, isAdmin, newId } = require('./_utils');
 const { notify } = require('./_push');
 const { lookupCode, discountAmount } = require('./discounts');
 
-// 10% off one piece, 20% off a second, 30% off a third: dearest piece first,
-// vouchers left out. Must match backAmount() in index.html.
-const WELCOME_BACK = 'WELCOMEBACK';
-const WELCOME_BACK_RATES = [0.10, 0.20, 0.30];
-function welcomeBackAmount(items){
+// The sale: the dearest piece is full price, the next is 10% off, the third
+// 20% off. Vouchers and enhancers do not count. Must match saleAmount() in
+// index.html. WELCOMEBACK is what an older open page may still send.
+const SALE_CODES = ['HOLIDAYSALE', 'WELCOMEBACK'];
+const SALE_RATES = [0, 0.10, 0.20];
+const SALE_EXCLUDED = ['Wellness'];
+function saleAmount(items, excludedIds){
+  const skip = new Set(excludedIds || []);
   const prices = [];
   (Array.isArray(items) ? items : []).forEach(i => {
-    if (!i || i.voucher) return;
+    if (!i || i.voucher || skip.has(i.productId)) return;
     const price = parseFloat(i.price);
     if (!(price > 0)) return;
     const qty = Math.min(99, Math.max(1, parseInt(i.qty, 10) || 1));
     for (let n = 0; n < qty; n++) prices.push(price);
   });
   prices.sort((a, b) => b - a);
-  return prices.slice(0, WELCOME_BACK_RATES.length)
-    .reduce((sum, price, n) => sum + Math.round(price * WELCOME_BACK_RATES[n]), 0);
+  return prices.slice(0, SALE_RATES.length)
+    .reduce((sum, price, n) => sum + Math.round(price * SALE_RATES[n]), 0);
+}
+// Which of the basket's products are outside the sale. Asked of the database,
+// not the browser. If the lookup fails the customer keeps the saving.
+async function saleExcludedIds(pool, items){
+  const ids = [...new Set((Array.isArray(items) ? items : []).map(i => i && i.productId).filter(Boolean).map(String))];
+  if (!ids.length) return [];
+  try {
+    const res = await pool.query('SELECT id, category, product_type FROM products WHERE id = ANY($1)', [ids]);
+    return res.rows.filter(r => r.product_type === 'voucher' || SALE_EXCLUDED.includes(r.category)).map(r => r.id);
+  } catch (e) { return []; }
 }
 
 // The email column and the customers table arrive with a migration. Until it
@@ -82,11 +95,11 @@ exports.handler = async (event, context) => {
       // total is, the code has to be real, active and still have uses left.
       let appliedCode = null;
       let appliedAmount = 0;
-      if (String(discountCode || '').trim().toUpperCase() === WELCOME_BACK){
-        // The welcome-back offer is not a code in the table. The amount is
-        // worked out here from the basket, never taken from the browser.
-        appliedAmount = welcomeBackAmount(basket);
-        appliedCode = appliedAmount ? WELCOME_BACK : null;
+      if (SALE_CODES.includes(String(discountCode || '').trim().toUpperCase())){
+        // The sale is not a code in the table. The amount is worked out here
+        // from the basket, never taken from the browser.
+        appliedAmount = saleAmount(basket, await saleExcludedIds(pool, basket));
+        appliedCode = appliedAmount ? SALE_CODES[0] : null;
       } else if (discountCode){
         const res = await lookupCode(pool, discountCode);
         if (res.ok){
@@ -168,4 +181,4 @@ exports.handler = async (event, context) => {
   }
 };
 
-exports.welcomeBackAmount = welcomeBackAmount;
+exports.saleAmount = saleAmount;
