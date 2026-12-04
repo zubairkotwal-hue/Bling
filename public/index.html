@@ -2170,16 +2170,19 @@ function shippingFor(method){
 }
 function cartTotal(method){ return Math.max(0, cartSubtotal() - cartDiscountInfo().amount) + shippingFor(method || transient.deliveryMethod); }
 
-// ---- Welcome back ----
-// Someone who left a basket behind, or only looked, gets an offer when they
-// return: 10% off one piece, 20% off a second, 30% off a third. Everything
-// lives on their own phone (the basket already did), so there is nobody to
-// identify and nothing new on the server except the order's discount line.
+// ---- The sale, and the welcome-back reminder ----
+// The sale is for everyone and needs no code: buy two pieces and the cheaper
+// is 10% off; buy three and the cheapest is 20% off as well. Clothing only.
+// Someone who left a basket behind, or only looked, is reminded of it when
+// they return. That state lives on their own phone (the basket already did),
+// so there is nobody to identify.
 const BACK_AWAY = 60 * 60 * 1000;                 // "came back" = at least an hour later
-const BACK_VALID = 48 * 60 * 60 * 1000;           // the offer then lasts two days
-const BACK_REST = 14 * 24 * 60 * 60 * 1000;       // and is not offered again for two weeks
-const BACK_RATES = [0.10, 0.20, 0.30];
-const BACK_CODE = 'WELCOMEBACK';
+const BACK_VALID = 48 * 60 * 60 * 1000;           // not reminded again for two days
+const BACK_REST = 5 * 24 * 60 * 60 * 1000;        // nor for five days after that, or after ordering
+const SALE_RATES = [0, 0.10, 0.20];               // dearest piece full price
+const SALE_CODE = 'HOLIDAYSALE';
+const SALE_LABEL = 'Holiday sale';
+const SALE_EXCLUDED = ['Wellness'];               // enhancers are not part of it
 const BACK_SEEN_MAX = 6;
 // A dated promise. Shown until the cut-off passes, then it disappears by itself.
 const ORDER_BY = { until: Date.parse('2026-12-07T23:59:59+02:00'), text: 'Order by 7 December to have it by 21 December.' };
@@ -2224,25 +2227,36 @@ function backArrive(force){
   return next;
 }
 function backActive(){ const st = backState(); return !!(st.until && Date.now() < st.until); }
-function backUsed(){ if (backActive()) store('bh_back', JSON.stringify({ used: Date.now() })); }
+function backUsed(){ store('bh_back', JSON.stringify({ used: Date.now() })); }
 // One price per piece (a quantity of two is two pieces), dearest first, so the
-// biggest saving lands on the cheapest piece. Vouchers are money, not pieces.
-function backUnits(){
+// savings land on the cheapest pieces. Vouchers and enhancers do not count.
+function saleCounts(item){
+  if (!item || item.voucher) return false;
+  const p = products.find(x => x.id === item.productId);
+  return !(p && (p.product_type === 'voucher' || SALE_EXCLUDED.includes(p.category)));
+}
+function saleUnits(){
   const out = [];
-  cart.forEach(i => { if (i.voucher) return; for (let n = 0; n < (i.qty || 1); n++) out.push(parseFloat(i.price) || 0); });
+  cart.forEach(i => { if (!saleCounts(i)) return; for (let n = 0; n < (i.qty || 1); n++) out.push(parseFloat(i.price) || 0); });
   return out.sort((a, b) => b - a);
 }
-function backAmount(){
-  if (!backActive()) return 0;
-  return backUnits().slice(0, BACK_RATES.length).reduce((sum, price, n) => sum + Math.round(price * BACK_RATES[n]), 0);
+function saleAmount(){
+  return saleUnits().slice(0, SALE_RATES.length).reduce((sum, price, n) => sum + Math.round(price * SALE_RATES[n]), 0);
 }
-function backOfferText(){ return '10% off one piece, 20% off a second, 30% off a third.'; }
-// What comes off this basket: a typed code or the welcome-back offer,
-// whichever is worth more. They do not add together.
+function saleOfferText(){ return '2nd piece 10% off, 3rd piece 20% off.'; }
+// The next step up, for whoever has one or two pieces so far.
+function saleNudge(){
+  const n = saleUnits().length;
+  if (n === 1) return { count: 1, title: 'Add a 2nd piece, get 10% off it', line: 'Add a 2nd piece and get 10% off it.' };
+  if (n === 2) return { count: 2, title: 'Add a 3rd piece, get 20% off it', line: 'Add a 3rd piece and get 20% off it.' };
+  return null;
+}
+// What comes off this basket: a typed code or the sale, whichever is worth
+// more. They do not add together.
 function cartDiscountInfo(){
   const typed = transient.discountAmount || 0;
-  const back = backAmount();
-  if (back > typed) return { amount: back, code: BACK_CODE, label: 'Welcome back offer' };
+  const sale = saleAmount();
+  if (sale > typed) return { amount: sale, code: SALE_CODE, label: SALE_LABEL };
   if (typed) return { amount: typed, code: transient.discountCode || '', label: 'Discount (' + (transient.discountCode || '') + ')' };
   return { amount: 0, code: '', label: '' };
 }
@@ -3108,9 +3122,9 @@ function renderShop(){
         <div class="bh-cart-line bh-cart-total" style="margin-top:16px">
           <span>Subtotal</span><span>R${cartSubtotal().toFixed(0)}</span>
         </div>
-        ${backAmount() ? `
-        <div class="bh-cart-line" style="color:var(--ok)"><span>Welcome back offer</span><span>\u2212R${backAmount().toFixed(0)}</span></div>
-        <p style="font-size:.78rem;color:var(--grey);margin:4px 0 0">${backOfferText()}${backUnits().length < 3 ? ' Add another piece to save more.' : ''}</p>` : ''}
+        ${saleAmount() ? `
+        <div class="bh-cart-line" style="color:var(--ok)"><span>${SALE_LABEL}</span><span>\u2212R${saleAmount().toFixed(0)}</span></div>` : ''}
+        ${saleUnits().length ? `<p style="font-size:.8rem;color:var(--plum);font-weight:600;margin:6px 0 0">${SALE_LABEL}: ${saleNudge() ? saleNudge().line : saleOfferText()}</p>` : ''}
         ${orderByNote() ? `<p style="font-size:.78rem;color:var(--plum);font-weight:600;margin:8px 0 0">${orderByNote()}</p>` : ''}
         <p style="font-size:.78rem;color:var(--grey);margin:6px 0 0">Delivery from R${cheapestDeliveryRate()} — to your door, a Pudo locker or a Courier Guy kiosk. Collection is free.</p>
         <button class="bh-btn" style="width:100%;margin-top:16px" onclick="startCheckout()">Checkout →</button>
@@ -3690,8 +3704,27 @@ function viewCart(){
   nav.view = 'shop';
   render();
 }
-function startCheckout(){
+// On the way to checkout with one or two pieces: say once what one more
+// would save. Asked once for each count, so it never blocks the same basket twice.
+function saleNudgeHtml(n){
+  return `
+    <h2>${n.title}</h2>
+    <p>${SALE_LABEL}: ${saleOfferText()} It comes off the cheapest pieces by itself, no code needed.</p>
+    ${orderByNote() ? `<p class="bh-back-by">${orderByNote()}</p>` : ''}
+    <button class="bh-prompt-go" onclick="hideBackPrompt();goShop()">Add another piece \u2192</button>
+    <button class="bh-prompt-go quiet" onclick="hideBackPrompt();startCheckout(true)">No thanks, check out</button>`;
+}
+function startCheckout(skipNudge){
   if (cart.length === 0) return;
+  const nudge = saleNudge();
+  if (!skipNudge && nudge && transient.saleNudged !== nudge.count){
+    transient.saleNudged = nudge.count;
+    const el = backElement();
+    el.innerHTML = saleNudgeHtml(nudge);
+    requestAnimationFrame(() => el.classList.add('show'));
+    return;
+  }
+  hideBackPrompt();
   transient.deliveryMethod = 'Collection';
   transient.checkingOut = true;
   transient.viewingCart = false;
@@ -3869,7 +3902,7 @@ async function submitOrder(){
         total: cartTotal(deliveryMethod).toFixed(0),
       }),
     });
-    if (cartDiscountInfo().code === BACK_CODE) backUsed();
+    backUsed();
     clearCart();
     trackEvent('order');
     transient.discountCode = ''; transient.discountAmount = 0; transient.discountNote = '';
@@ -7834,29 +7867,35 @@ function backPromptHtml(kind){
   let title, lead, rows, go, goLabel;
   if (kind === 'basket'){
     title = 'You left something behind';
-    lead = 'Your basket is still here. Finish your order now and save:';
+    lead = 'Your basket is still here, and the holiday sale is on:';
     rows = cart.slice(0, 3).map(i => row(i.name, [variantOf(i), 'R' + i.price].filter(Boolean).join(' \u00b7 '),
       picture(products.find(p => p.id === i.productId)), "backGo('basket')")).join('');
     go = "backGo('basket')"; goLabel = 'Go to my basket \u2192';
   } else {
     const list = seenProducts();
     title = 'Still thinking about it?';
-    lead = 'Add it to your basket and check out to save:';
+    lead = 'It is still here, and the holiday sale is on:';
     rows = list.map(p => row(p.name, 'R' + p.price, picture(p), "backGo('" + p.id + "')")).join('');
     go = "backGo('" + list[0].id + "')"; goLabel = 'Take another look \u2192';
   }
-  const st = backState();
-  const end = st.until ? new Date(st.until) : null;
-  const ends = end ? ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][end.getDay()] + ' ' + end.getDate() + ' '
-    + ['January','February','March','April','May','June','July','August','September','October','November','December'][end.getMonth()] : '';
   return `
     <h2>${title}</h2>
     <p>${lead}</p>
-    <div class="bh-back-offer">${backOfferText()}</div>
+    <div class="bh-back-offer">${saleOfferText()}</div>
     <div class="bh-back-items">${rows}</div>
     ${orderByNote() ? `<p class="bh-back-by">${orderByNote()}</p>` : ''}
     <button class="bh-prompt-go" onclick="${go}">${goLabel}</button>
-    <div class="bh-prompt-foot"><button onclick="hideBackPrompt()">Not now</button>${ends ? `<span class="bh-back-ends">Offer ends ${ends}</span>` : ''}</div>`;
+    <div class="bh-prompt-foot"><button onclick="hideBackPrompt()">Not now</button></div>`;
+}
+function backElement(){
+  let el = document.getElementById('bhBack');
+  if (!el){
+    el = document.createElement('div');
+    el.id = 'bhBack'; el.className = 'bh-prompt bh-back';
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Holiday sale');
+    document.body.appendChild(el);
+  }
+  return el;
 }
 function showBackPrompt(){
   try {
@@ -7865,13 +7904,7 @@ function showBackPrompt(){
     if (nav.view === 'admin' || nav.view === 'submit' || transient.checkingOut) return false;
     const kind = cart.length ? 'basket' : (seenProducts().length ? 'seen' : '');
     if (!kind) return false;
-    let el = document.getElementById('bhBack');
-    if (!el){
-      el = document.createElement('div');
-      el.id = 'bhBack'; el.className = 'bh-prompt bh-back';
-      el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Welcome back');
-      document.body.appendChild(el);
-    }
+    const el = backElement();
     el.innerHTML = backPromptHtml(kind);
     requestAnimationFrame(() => el.classList.add('show'));
     // Shown once per offer; after that the basket carries the reminder.
