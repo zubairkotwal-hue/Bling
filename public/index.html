@@ -7846,7 +7846,9 @@ function backPromptHtml(kind){
     go = "backGo('" + list[0].id + "')"; goLabel = 'Take another look \u2192';
   }
   const st = backState();
-  const ends = st.until ? new Date(st.until).toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
+  const end = st.until ? new Date(st.until) : null;
+  const ends = end ? ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][end.getDay()] + ' ' + end.getDate() + ' '
+    + ['January','February','March','April','May','June','July','August','September','October','November','December'][end.getMonth()] : '';
   return `
     <h2>${title}</h2>
     <p>${lead}</p>
